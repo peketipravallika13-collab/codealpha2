@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Emotion Engine (Voice)</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 0; background: #0f1115; color: #e6e6e6; display: grid; place-items: center; min-height: 100vh; }
+    .card { width: 560px; max-width: 92vw; background: #171923; border: 1px solid #252a36; border-radius: 14px; padding: 20px; box-shadow: 0 10px 24px rgba(0,0,0,0.35); }
+    h1 { font-size: 20px; margin: 0 0 6px; }
+    p.sub { margin: 0 0 16px; color: #a8b0c2; font-size: 14px; }
+    .controls { display: flex; gap: 10px; margin-bottom: 14px; }
+    button { all: unset; background: #2b3244; color: #fff; padding: 10px 14px; border-radius: 10px; cursor: pointer; font-weight: 600; }
+    button.primary { background: #4c63f2; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .status { display: flex; align-items: center; gap: 10px; margin-top: 8px; color: #a8b0c2; font-size: 13px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: #e65555; }
+    .dot.live { background: #4cf26c; }
+    .reading { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 14px 0; }
+    .reading div { background: #121520; border: 1px solid #252a36; border-radius: 10px; padding: 10px; }
+    .label { color: #a8b0c2; font-size: 12px; }
+    .value { font-size: 18px; margin-top: 6px; }
+    .mood { margin-top: 6px; padding: 12px; border-radius: 10px; background: #121520; border: 1px solid #252a36; }
+    .mood .title { font-size: 13px; color: #a8b0c2; }
+    .mood .text { font-size: 20px; margin-top: 6px; font-weight: 700; }
+    .hint { margin-top: 10px; color: #8791a8; font-size: 12px; }
+    .meter { height: 8px; background: #1b2030; border: 1px solid #252a36; border-radius: 8px; overflow: hidden; }
+    .meter > span { display: block; height: 100%; background: linear-gradient(90deg,#4c63f2,#38e1b8); width: 0%; transition: width 120ms linear; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Emotion Engine (Simple)</h1>
+    <p class="sub">Detects mood from your voice in real time. Local-only, no upload.</p>
+    <div class="controls">
+      <button id="startBtn" class="primary">Start</button>
+      <button id="stopBtn" disabled>Stop</button>
+    </div>
+    <div class="status">
+      <div id="liveDot" class="dot"></div>
+      <div id="statusText">Idle</div>
+    </div>
+    <div class="reading">
+      <div>
+        <div class="label">Energy</div>
+        <div class="meter"><span id="energyBar"></span></div>
+        <div class="value"><span id="energyVal">0.00</span></div>
+      </div>
+      <div>
+        <div class="label">Pitch (Hz)</div>
+        <div class="meter"><span id="pitchBar"></span></div>
+        <div class="value"><span id="pitchVal">0</span></div>
+      </div>
+    </div>
+    <div class="mood">
+      <div class="title">Current Mood</div>
+      <div class="text" id="moodText">-</div>
+    </div>
+    <div class="spoken-text" style="margin-top: 16px; padding: 12px; background: #121520; border: 1px solid #252a36; border-radius: 10px; min-height: 60px;">
+      <div style="font-size: 13px; color: #a8b0c2; margin-bottom: 6px;">What you said:</div>
+      <div id="spokenText" style="font-size: 14px; line-height: 1.4;">-</div>
+    </div>
+    <div class="hint">Speak to see mood changes. Try speaking loudly, softly, or with different emotions.</div>
+  </div>
+  <script>
+    let audioCtx, analyser, rafId, recognition;
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const liveDot = document.getElementById('liveDot');
+    const statusText = document.getElementById('statusText');
+    const energyVal = document.getElementById('energyVal');
+    const pitchVal = document.getElementById('pitchVal');
+    const energyBar = document.getElementById('energyBar');
+    const pitchBar = document.getElementById('pitchBar');
+    const moodText = document.getElementById('moodText');
+    const spokenText = document.getElementById('spokenText');
+
+    async function start() {
+      startBtn.disabled = true;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000 });
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 2048;
+        micSource = audioCtx.createMediaStreamSource(stream);
+        micSource.connect(analyser);
+        statusText.textContent = 'Listening...';
+        liveDot.classList.add('live');
+        stopBtn.disabled = false;
+        
+        // Start speech recognition
+        if ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window) {
+          const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+          recognition = new SpeechRecognition();
+          recognition.continuous = true;
+          recognition.interimResults = true;
+          recognition.lang = 'en-US';
+          
+          recognition.onresult = function(event) {
+            let transcript = '';
+            for (let i = event.resultIndex; i < event.results.length; i++) {
+              if (event.results[i].isFinal) {
+                transcript += event.results[i][0].transcript;
+              }
+            }
+            if (transcript) {
+              spokenText.textContent = transcript;
+            }
+          };
+          
+          recognition.onerror = function(event) {
+            console.log('Speech recognition error:', event.error);
+          };
+          
+          recognition.start();
+        }
+        
+        loop();
+      } catch (e) {
+        statusText.textContent = 'Mic blocked';
+        startBtn.disabled = false;
+      }
+    }
+
+    function stop() {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (audioCtx) {
+        audioCtx.close();
+        audioCtx = null;
+      }
+      if (recognition) {
+        recognition.stop();
+        recognition = null;
+      }
+      liveDot.classList.remove('live');
+      statusText.textContent = 'Idle';
+      spokenText.textContent = '-';
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+    }
+
+    function computeEnergy(buf) {
+      let sum = 0;
+      for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+      return Math.sqrt(sum / buf.length);
+    }
+
+    function computeZeroCrossingRate(buf) {
+      let crossings = 0;
+      for (let i = 1; i < buf.length; i++) {
+        if (buf[i] * buf[i-1] < 0) crossings++;
+      }
+      return crossings / buf.length;
+    }
+
+    function computeSpectralCentroid(buf, sampleRate) {
+      // Simple spectral centroid approximation
+      let sum = 0, weightedSum = 0;
+      for (let i = 0; i < buf.length; i++) {
+        const magnitude = Math.abs(buf[i]);
+        sum += magnitude;
+        weightedSum += i * magnitude;
+      }
+      return sum > 0 ? (weightedSum / sum) * (sampleRate / buf.length) : 0;
+    }
+
+    function autoCorrelationPitch(buf, sampleRate) {
+      const size = buf.length;
+      const maxLag = Math.floor(sampleRate / 50);
+      const minLag = Math.floor(sampleRate / 500);
+      let bestLag = -1;
+      let bestCorr = 0;
+      for (let lag = minLag; lag <= maxLag; lag++) {
+        let corr = 0;
+        for (let i = 0; i < size - lag; i++) corr += buf[i] * buf[i + lag];
+        corr = corr / (size - lag);
+        if (corr > bestCorr) { bestCorr = corr; bestLag = lag; }
+      }
+      if (bestLag === -1 || bestCorr < 0.2) return 0;
+      return Math.round(sampleRate / bestLag);
+    }
+
+    function classify(energy, pitch, zcr, centroid) {
+      const e = energy;
+      const p = pitch;
+      const z = zcr;
+      const c = centroid;
+      
+      // Low energy but high zero-crossing rate (tense/angry speech)
+      if (e < 0.03 && z > 0.25 && p > 120) return 'Angry';
+      
+      // Traditional high energy angry
+      if (e > 0.05 && p >= 150) return 'Angry';
+      
+      // High spectral centroid (sharp/tense sounds)
+      if (c > 2000 && z > 0.2) return 'Angry';
+      
+      if (e < 0.015 && p < 130) return 'Quiet';
+      if (e > 0.04 && p >= 140) return 'Excited';
+      if (e < 0.03 && p < 110) return 'Calm';
+      return 'Neutral';
+    }
+
+    function loop() {
+      const buf = new Float32Array(analyser.fftSize);
+      analyser.getFloatTimeDomainData(buf);
+      const energy = computeEnergy(buf);
+      const pitch = autoCorrelationPitch(buf, audioCtx.sampleRate);
+      const zcr = computeZeroCrossingRate(buf);
+      const centroid = computeSpectralCentroid(buf, audioCtx.sampleRate);
+      energyVal.textContent = energy.toFixed(3);
+      pitchVal.textContent = String(pitch);
+      energyBar.style.width = Math.min(100, Math.max(0, energy * 400)) + '%';
+      pitchBar.style.width = Math.min(100, Math.max(0, (pitch / 300) * 100)) + '%';
+      const mood = classify(energy, pitch, zcr, centroid);
+      moodText.textContent = mood === 'Angry' ? 'You are in angry mood' :
+                             mood === 'Quiet' ? 'You are speaking quietly' :
+                             mood === 'Calm' ? 'You are calm' :
+                             mood === 'Excited' ? 'You are excited' : 'Neutral';
+      rafId = requestAnimationFrame(loop);
+    }
+
+    startBtn.addEventListener('click', start);
+    stopBtn.addEventListener('click', stop);
+  </script>
+</body>
+</html>
